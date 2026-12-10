@@ -1,0 +1,125 @@
+---
+# Pull request validation.
+#
+# This workflow NEVER needs cloud credentials and NEVER touches a real
+# host. The container job patches throwaway containers on the runner
+# itself; nothing here can reach your fleet.
+name: Validate
+
+"on":
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only, with no id-token: this workflow cannot assume a cloud role
+# even if someone adds a step that tries.
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  lint:
+    name: ansible-lint + yamllint + actionlint + shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install tools
+        run: |
+          pip install --disable-pip-version-check -r requirements-dev.txt "actionlint-py==1.7.12.25"
+
+      - name: ansible-playbook --syntax-check
+        run: |
+          set -euo pipefail
+          for p in playbooks/patch.yml playbooks/check.yml tests/containers/site.yml; do
+            ansible-playbook --syntax-check "$p"
+          done
+
+      - name: ansible-lint
+        run: ansible-lint
+
+      - name: yamllint
+        run: yamllint .
+
+      - name: actionlint
+        run: actionlint
+
+      # shellcheck is preinstalled on ubuntu-latest.
+      - name: shellcheck
+        run: shellcheck --severity=warning tests/containers/run.sh
+
+  unit:
+    name: unit tests (patch-summary)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install pytest
+        run: pip install --disable-pip-version-check "pytest>=8,<9"
+
+      - name: pytest
+        run: python -m pytest -q tests/unit
+
+  containers:
+    name: rollout against Ubuntu, Debian, Rocky, AL2023 containers
+    runs-on: ubuntu-latest
+    needs: [lint, unit]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Ansible
+        run: pip install --disable-pip-version-check -r requirements-dev.txt
+
+      # Real apt and dnf runs against current distribution mirrors, so this
+      # job can fail because a mirror is down. Re-run before debugging.
+      - name: Patch containers and check the reports
+        run: bash tests/containers/run.sh
+
+  secret-scan:
+    name: secret scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Trivy pinned by version and verified against the published
+      # checksum before it runs.
+      - name: Install Trivy
+        env:
+          TRIVY_VERSION: "0.76.1"
+          TRIVY_CHECKSUM: "c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0"
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/trivy.tar.gz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_CHECKSUM}  /tmp/trivy.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/trivy.tar.gz -C /tmp trivy
+          sudo install -m 0755 /tmp/trivy /usr/local/bin/trivy
+          trivy --version
+
+      - name: Trivy secret scan
+        run: |
+          trivy filesystem \
+            --scanners secret \
+            --exit-code 1 \
+            --severity LOW,MEDIUM,HIGH,CRITICAL \
+            .
