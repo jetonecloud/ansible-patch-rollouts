@@ -1,15 +1,14 @@
 ---
 # Install with:
-#   ansible-galaxy collection install -r collections/requirements.yml
+#   ansible-galaxy collection install -r collections/requirements.yml -p collections
 #
 # The playbooks themselves use ansible.builtin only. These collections are
 # for the optional pieces:
-#   amazon.aws       - the aws_ec2 dynamic inventory and the SSM connection
+#   amazon.aws       - the aws_ec2 dynamic inventory and the aws_ssm
+#                      connection (in amazon.aws since 10.0)
 #   community.docker - the container test suite in tests/
 collections:
   - name: amazon.aws
-    version: ">=8.0.0,<11.0.0"
-  - name: community.aws
-    version: ">=8.0.0,<11.0.0"
+    version: ">=10.0.0,<11.0.0"
   - name: community.docker
     version: ">=3.10.0,<5.0.0"
