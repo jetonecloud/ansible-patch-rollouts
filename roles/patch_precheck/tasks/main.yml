@@ -1,0 +1,83 @@
+---
+# Sets patch_skip (bool). Fails the host, before anything changes on it,
+# when a check does not pass.
+
+- name: Record the state before patching
+  ansible.builtin.set_fact:
+    patch_skip: false
+    patch_kernel_before: "{{ ansible_facts['kernel'] }}"
+    patch_started_at: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+
+- name: Check the OS family is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] in ['Debian', 'RedHat']
+      - ansible_facts['pkg_mgr'] in ['apt', 'dnf', 'dnf5']
+    fail_msg: >-
+      {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}
+      with {{ ansible_facts['pkg_mgr'] }} is not supported. Supported: apt and dnf hosts.
+    quiet: true
+
+- name: Look for the skip marker
+  ansible.builtin.stat:
+    path: "{{ patch_skip_marker }}"
+    get_checksum: false
+  register: patch_precheck_marker
+
+- name: Skip this host (marker present)
+  ansible.builtin.set_fact:
+    patch_skip: true
+    patch_skip_reason: "skip marker {{ patch_skip_marker }} present"
+  when: patch_precheck_marker.stat.exists
+
+- name: Run the remaining checks
+  when: not patch_skip
+  block:
+    # ansible_mounts reports size_available in bytes. /var is checked
+    # separately when it is its own mount, since package caches live there.
+    - name: Check free disk space
+      vars:
+        patch_precheck_mounts: >-
+          {{ ansible_facts['mounts'] | selectattr('mount', 'in', ['/', '/var']) | list }}
+      ansible.builtin.assert:
+        that:
+          - item.size_available >= (patch_min_free_mb | int) * 1024 * 1024
+        fail_msg: >-
+          {{ item.mount }} has {{ (item.size_available / 1048576) | int }} MB free,
+          need {{ patch_min_free_mb }} MB (patch_min_free_mb)
+        quiet: true
+      loop: "{{ patch_precheck_mounts }}"
+      loop_control:
+        label: "{{ item.mount }}"
+
+    - name: Collect service state
+      ansible.builtin.service_facts:
+      when: patch_required_services | length > 0
+
+    - name: Check required services are running
+      ansible.builtin.assert:
+        that:
+          - (ansible_facts['services'][patch_precheck_unit] | default({})).get('state') == 'running'
+        fail_msg: "{{ item }} is not running before patching; fix it first"
+        quiet: true
+      vars:
+        patch_precheck_unit: "{{ item if item.endswith('.service') else item ~ '.service' }}"
+      loop: "{{ patch_required_services }}"
+
+    - name: Check the health URL before patching
+      ansible.builtin.uri:
+        url: "{{ patch_health_url }}"
+        status_code: "{{ patch_health_status }}"
+        validate_certs: "{{ patch_health_validate_certs }}"
+        timeout: 10
+      when:
+        - patch_health_url | length > 0
+        - patch_require_healthy_before | bool
+
+    - name: Run the health command before patching
+      ansible.builtin.command:
+        cmd: "{{ patch_health_command }}"
+      changed_when: false
+      when:
+        - patch_health_command | length > 0
+        - patch_require_healthy_before | bool

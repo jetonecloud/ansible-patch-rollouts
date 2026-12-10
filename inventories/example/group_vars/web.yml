@@ -1,0 +1,12 @@
+---
+# Web tier: drain from the load balancer, patch, check health, re-register.
+patch_required_services:
+  - nginx
+patch_health_url: http://127.0.0.1/healthz
+patch_soak_seconds: 60
+
+patch_pre_hook: hooks/examples/alb-deregister.yml
+patch_post_hook: hooks/examples/alb-register.yml
+patch_alb_target_group_arns:
+  - arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/web/0123456789abcdef
+patch_alb_instance_id: "{{ instance_id | default(ansible_facts['ec2_instance_id'] | default(inventory_hostname)) }}"

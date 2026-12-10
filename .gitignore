@@ -4,6 +4,7 @@ reports/
 # Ansible
 *.retry
 .cache/
+.ansible/
 collections/ansible_collections/
 fact_cache/
 

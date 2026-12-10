@@ -27,4 +27,5 @@ ignore: |
   .venv/
   venv/
   .cache/
+  .ansible/
   collections/ansible_collections/

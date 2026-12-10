@@ -1,0 +1,55 @@
+---
+- name: Refresh apt metadata
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: "{{ patch_apt_cache_valid_time }}"
+  when: patch_refresh_cache | bool
+
+# "apt-get -s" simulates: nothing is installed or locked. Each package that
+# would be upgraded appears on an "Inst <name> [<old>] (<new> <origin>)" line.
+- name: List pending upgrades (simulated)
+  ansible.builtin.command:
+    argv: [apt-get, -s, -o, "Debug::NoLocking=1", upgrade, --with-new-pkgs]
+  environment:
+    LC_ALL: C
+  register: patch_facts_apt_sim
+  changed_when: false
+
+# For security scope, keep only packages whose new version comes from the
+# security pocket ("Ubuntu:24.04/noble-security", "Debian-Security:12/...").
+- name: Set pending updates
+  ansible.builtin.set_fact:
+    patch_pending: >-
+      {{ patch_facts_apt_sim.stdout_lines
+         | select('match', '^Inst ')
+         | select('search', '(?i)security' if patch_scope == 'security' else '.')
+         | map('split', ' ')
+         | map(attribute=1)
+         | reject('in', patch_exclude)
+         | list }}
+
+# Ubuntu and Debian packages that need a reboot touch this file in their
+# postinst scripts.
+# https://manpages.ubuntu.com/manpages/noble/man8/update-notifier.8.html
+- name: Check for /var/run/reboot-required
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+    get_checksum: false
+  register: patch_facts_reboot_file
+
+- name: Set reboot status
+  ansible.builtin.set_fact:
+    patch_reboot_required: "{{ patch_facts_reboot_file.stat.exists }}"
+
+- name: Snapshot installed packages
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, "-f=${Package} ${Version}\n"]
+  register: patch_facts_dpkg
+  changed_when: false
+  when: patch_snapshot_packages | bool
+
+- name: Set package snapshot
+  ansible.builtin.set_fact:
+    patch_packages: >-
+      {{ dict(patch_facts_dpkg.stdout_lines | select('match', '^[^ ]+ [^ ]+$') | map('split', ' ') | list) }}
+  when: patch_snapshot_packages | bool

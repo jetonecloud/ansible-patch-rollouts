@@ -1,0 +1,34 @@
+---
+# Fails the host when it does not come back healthy. With the default
+# max_fail_percentage of 0 that stops the whole rollout before the next
+# batch starts.
+
+- name: Run the restore hook
+  ansible.builtin.include_tasks: >-
+    {{ patch_restore_hook if patch_restore_hook.startswith('/')
+       else playbook_dir ~ '/../' ~ patch_restore_hook }}
+  when: patch_restore_hook | length > 0
+
+- name: Run the health checks
+  ansible.builtin.include_tasks: checks.yml
+
+- name: Soak, then check again
+  when: (patch_soak_seconds | int) > 0
+  block:
+    - name: Wait for the soak period
+      ansible.builtin.pause:
+        seconds: "{{ patch_soak_seconds | int }}"
+
+    - name: Run the health checks again after the soak
+      ansible.builtin.include_tasks: checks.yml
+
+- name: Run the post-patch hook
+  ansible.builtin.include_tasks: >-
+    {{ patch_post_hook if patch_post_hook.startswith('/')
+       else playbook_dir ~ '/../' ~ patch_post_hook }}
+  when: patch_post_hook | length > 0
+
+- name: Record the state after patching
+  ansible.builtin.setup:
+    gather_subset: [min]
+    filter: [ansible_kernel]

@@ -1,0 +1,27 @@
+---
+# Dynamic inventory for EC2, reached through SSM Session Manager: no SSH
+# keys, no inbound port 22.
+#
+#   ansible-galaxy collection install -r collections/requirements.yml -p collections
+#   ansible-inventory -i inventories/aws-ec2/aws_ec2.yml --graph
+#   ansible-playbook -i inventories/aws-ec2/aws_ec2.yml playbooks/check.yml
+#
+# Opt instances in with the tag PatchGroup=<tier>. Instances without it are
+# never touched.
+# https://docs.ansible.com/ansible/latest/collections/amazon/aws/aws_ec2_inventory.html
+plugin: amazon.aws.aws_ec2
+regions:
+  - eu-west-1
+filters:
+  instance-state-name: running
+  tag-key: PatchGroup
+hostnames:
+  - instance-id
+keyed_groups:
+  - key: tags.PatchGroup
+    prefix: ""
+    separator: ""
+groups:
+  patch_targets: "'PatchGroup' in tags"
+compose:
+  ansible_host: instance_id

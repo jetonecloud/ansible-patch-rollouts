@@ -1,0 +1,21 @@
+---
+# Read-only apart from refreshing package metadata (patch_refresh_cache).
+# Sets, per host:
+#   patch_pending          - list of package names with an update available
+#   patch_reboot_required  - bool, the OS says a reboot is needed
+#   patch_packages         - dict name -> version (when patch_snapshot_packages)
+
+- name: Check the scope is one we know
+  ansible.builtin.assert:
+    that:
+      - patch_scope in ['all', 'security']
+    fail_msg: "patch_scope must be 'all' or 'security', got '{{ patch_scope }}'"
+    quiet: true
+
+- name: Collect facts for Debian-family hosts
+  ansible.builtin.include_tasks: debian.yml
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Collect facts for RedHat-family hosts
+  ansible.builtin.include_tasks: redhat.yml
+  when: ansible_facts['os_family'] == 'RedHat'

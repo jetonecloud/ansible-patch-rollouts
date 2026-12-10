@@ -1,0 +1,77 @@
+---
+# Runs on every host, whatever happened, from the playbook's "always"
+# section. Reads patch_status (ok | skipped | failed | check) and whatever
+# the other roles set; anything missing is reported as null.
+
+# patch_run_id may default to now(); evaluate it once so every file of this
+# host lands in the same folder.
+- name: Fix the run id for this host
+  ansible.builtin.set_fact:
+    patch_report_run_id: "{{ patch_run_id }}"
+
+- name: Work out what changed
+  vars:
+    patch_report_before: "{{ patch_packages_before | default({}) }}"
+    patch_report_after: "{{ patch_packages | default({}) if patch_packages_before is defined else {} }}"
+  ansible.builtin.set_fact:
+    patch_report_changes: >-
+      {%- set out = [] -%}
+      {%- for name, version in patch_report_after.items() | sort -%}
+      {%-   if patch_report_before.get(name) != version -%}
+      {%-     set _ = out.append({'name': name, 'from': patch_report_before.get(name), 'to': version}) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {%- for name, version in patch_report_before.items() | sort if name not in patch_report_after and patch_report_after -%}
+      {%-   set _ = out.append({'name': name, 'from': version, 'to': none}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Build the report
+  ansible.builtin.set_fact:
+    patch_report: >-
+      {{ {
+        'host': inventory_hostname,
+        'run_id': patch_report_run_id,
+        'status': patch_status | default('failed'),
+        'skip_reason': patch_skip_reason | default(none),
+        'failed_task': patch_failed_task | default(none),
+        'error': patch_error | default(none),
+        'os': ansible_facts['distribution'] ~ ' ' ~ ansible_facts['distribution_version'],
+        'scope': patch_scope | default('all'),
+        'reboot_policy': patch_reboot_policy | default(none),
+        'pending_before': (patch_pending_before | default(patch_pending | default([]))) | length,
+        'pending_after': (patch_pending | default([]) | length) if patch_pending_before is defined else none,
+        'pending_packages': patch_pending | default([]) if (patch_status | default('')) == 'check' else none,
+        'changed_count': patch_report_changes | length,
+        'changed_packages': patch_report_changes if patch_report_packages | bool else none,
+        'reboot_required': patch_reboot_required | default(none),
+        'rebooted': patch_rebooted | default(false),
+        'reboot_pending': patch_reboot_pending | default(patch_reboot_required | default(false)),
+        'kernel_before': patch_kernel_before | default(ansible_facts['kernel']),
+        'kernel_after': ansible_facts['kernel'],
+        'started_at': patch_started_at | default(none),
+        'finished_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+      } }}
+
+- name: Create the report folder
+  ansible.builtin.file:
+    path: "{{ patch_report_dir }}/{{ patch_report_run_id }}"
+    state: directory
+    mode: "0750"
+  delegate_to: localhost
+  become: false
+
+- name: Write the report
+  ansible.builtin.copy:
+    content: "{{ patch_report | to_nice_json(sort_keys=true) }}\n"
+    dest: "{{ patch_report_dir }}/{{ patch_report_run_id }}/{{ inventory_hostname }}.json"
+    mode: "0640"
+  delegate_to: localhost
+  become: false
+
+- name: Show the result
+  ansible.builtin.debug:
+    msg: >-
+      {{ patch_report.status }}: {{ patch_report.changed_count }} package(s) changed,
+      {{ patch_report.pending_after if patch_report.pending_after is not none else patch_report.pending_before }} pending,
+      rebooted={{ patch_report.rebooted }}, reboot_pending={{ patch_report.reboot_pending }}

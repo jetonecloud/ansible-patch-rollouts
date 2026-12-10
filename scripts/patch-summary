@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Summarise one rollout's per-host JSON reports.
+
+    scripts/patch-summary reports/20261210T090000Z
+    scripts/patch-summary reports/20261210T090000Z --json
+    scripts/patch-summary reports/20261210T090000Z --fail-on-reboot-pending
+
+Exit codes:
+    0  every host ok, skipped or checked
+    1  at least one host failed (or is missing a report, see --expect)
+    2  bad arguments or unreadable reports
+    3  no failures, but a host still needs a reboot (--fail-on-reboot-pending)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+STATUSES = ("ok", "skipped", "check", "failed")
+
+
+def load_reports(run_dir: Path) -> list[dict]:
+    """Read every <host>.json in run_dir. Raises ValueError on bad input."""
+    if not run_dir.is_dir():
+        raise ValueError(f"{run_dir} is not a directory")
+    reports = []
+    for path in sorted(run_dir.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+        if not isinstance(data, dict) or "host" not in data or "status" not in data:
+            raise ValueError(f"{path}: not a patch report (needs 'host' and 'status')")
+        reports.append(data)
+    return reports
+
+
+def summarise(reports: list[dict], expected_hosts: list[str] | None = None) -> dict:
+    counts = {s: 0 for s in STATUSES}
+    for r in reports:
+        counts[r["status"] if r["status"] in counts else "failed"] += 1
+
+    seen = {r["host"] for r in reports}
+    missing = sorted(set(expected_hosts or []) - seen)
+
+    return {
+        "hosts": len(reports),
+        "counts": counts,
+        "failed": sorted(r["host"] for r in reports if r["status"] not in ("ok", "skipped", "check")),
+        "missing": missing,
+        "rebooted": sorted(r["host"] for r in reports if r.get("rebooted")),
+        "reboot_pending": sorted(r["host"] for r in reports if r.get("reboot_pending")),
+        "packages_changed": sum(int(r.get("changed_count") or 0) for r in reports),
+    }
+
+
+def exit_code(summary: dict, fail_on_reboot_pending: bool) -> int:
+    if summary["failed"] or summary["missing"]:
+        return 1
+    if fail_on_reboot_pending and summary["reboot_pending"]:
+        return 3
+    return 0
+
+
+def _cell(value) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return str(value)
+
+
+def render_table(reports: list[dict]) -> str:
+    cols = [
+        ("HOST", "host"),
+        ("STATUS", "status"),
+        ("PENDING", "pending_before"),
+        ("CHANGED", "changed_count"),
+        ("LEFT", "pending_after"),
+        ("REBOOTED", "rebooted"),
+        ("REBOOT PENDING", "reboot_pending"),
+        ("KERNEL", "kernel_after"),
+    ]
+    rows = [[h for h, _ in cols]]
+    for r in sorted(reports, key=lambda r: (r["status"] != "failed", r["host"])):
+        rows.append([_cell(r.get(k)) for _, k in cols])
+    widths = [max(len(row[i]) for row in rows) for i in range(len(cols))]
+    lines = ["  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip() for row in rows]
+    for r in reports:
+        if r["status"] == "failed":
+            lines.append(f"\n{r['host']}: failed at {r.get('failed_task') or '?'}: {r.get('error') or '?'}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("run_dir", type=Path, help="reports/<run_id>")
+    p.add_argument("--json", action="store_true", help="print the summary as JSON")
+    p.add_argument("--expect", metavar="FILE", type=Path,
+                   help="file with one host per line; a host without a report counts as failed")
+    p.add_argument("--fail-on-reboot-pending", action="store_true",
+                   help="exit 3 when a host still needs a reboot")
+    args = p.parse_args(argv)
+
+    try:
+        reports = load_reports(args.run_dir)
+        expected = None
+        if args.expect:
+            expected = [ln.strip() for ln in args.expect.read_text(encoding="utf-8").splitlines()
+                        if ln.strip() and not ln.startswith("#")]
+    except (ValueError, OSError) as exc:
+        print(f"patch-summary: {exc}", file=sys.stderr)
+        return 2
+
+    if not reports and not expected:
+        print(f"patch-summary: no reports in {args.run_dir}", file=sys.stderr)
+        return 2
+
+    summary = summarise(reports, expected)
+    if args.json:
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    else:
+        print(render_table(reports))
+        c = summary["counts"]
+        print(f"\n{summary['hosts']} host(s): {c['ok']} ok, {c['skipped']} skipped, "
+              f"{c['check']} checked, {c['failed']} failed; "
+              f"{summary['packages_changed']} package change(s), "
+              f"{len(summary['rebooted'])} rebooted, {len(summary['reboot_pending'])} reboot pending")
+        if summary["missing"]:
+            print("no report from: " + ", ".join(summary["missing"]))
+    return exit_code(summary, args.fail_on_reboot_pending)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

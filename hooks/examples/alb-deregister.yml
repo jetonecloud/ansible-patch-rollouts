@@ -1,0 +1,43 @@
+---
+# Pre-patch hook: take the instance out of one or more ALB/NLB target
+# groups and wait for connections to drain.
+#
+# Runs the AWS CLI on the controller, with the controller's credentials.
+# Needs elasticloadbalancing:DeregisterTargets and DescribeTargetHealth on
+# the listed target groups (see docs/hooks.md for a policy).
+#
+# Vars:
+#   patch_alb_target_group_arns: [arn, ...]
+#   patch_alb_instance_id:       i-0123456789abcdef0
+- name: Deregister from target groups
+  ansible.builtin.command:
+    argv:
+      - aws
+      - elbv2
+      - deregister-targets
+      - --target-group-arn
+      - "{{ item }}"
+      - --targets
+      - "Id={{ patch_alb_instance_id }}"
+  loop: "{{ patch_alb_target_group_arns }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+# Returns once the deregistration delay has passed (300 s by default on the
+# target group) or fails after 40 checks 15 s apart.
+- name: Wait until deregistered
+  ansible.builtin.command:
+    argv:
+      - aws
+      - elbv2
+      - wait
+      - target-deregistered
+      - --target-group-arn
+      - "{{ item }}"
+      - --targets
+      - "Id={{ patch_alb_instance_id }}"
+  loop: "{{ patch_alb_target_group_arns }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false

@@ -1,0 +1,24 @@
+---
+- name: Install dnf-plugins-core for needs-restarting
+  ansible.builtin.dnf:
+    name: dnf-plugins-core
+    state: present
+    lock_timeout: "{{ patch_lock_timeout }}"
+  when: patch_install_helpers | bool
+
+# update_only never installs a package that is not already present.
+# https://docs.ansible.com/ansible/latest/collections/ansible/builtin/dnf_module.html
+- name: Upgrade packages
+  ansible.builtin.dnf:
+    name: "*"
+    state: latest
+    update_only: true
+    security: "{{ patch_scope == 'security' }}"
+    exclude: "{{ patch_exclude }}"
+    lock_timeout: "{{ patch_lock_timeout }}"
+  register: patch_apply_dnf
+  when: patch_pending | length > 0
+
+- name: Record whether anything changed
+  ansible.builtin.set_fact:
+    patch_changed: "{{ patch_apply_dnf is changed }}"

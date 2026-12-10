@@ -1,0 +1,35 @@
+---
+# Post-patch hook: put the instance back and wait until the load balancer
+# reports it healthy. Runs only after patch_verify's own checks passed.
+#
+# Needs elasticloadbalancing:RegisterTargets and DescribeTargetHealth.
+- name: Register with target groups
+  ansible.builtin.command:
+    argv:
+      - aws
+      - elbv2
+      - register-targets
+      - --target-group-arn
+      - "{{ item }}"
+      - --targets
+      - "Id={{ patch_alb_instance_id }}"
+  loop: "{{ patch_alb_target_group_arns }}"
+  delegate_to: localhost
+  become: false
+  changed_when: true
+
+- name: Wait until the load balancer says healthy
+  ansible.builtin.command:
+    argv:
+      - aws
+      - elbv2
+      - wait
+      - target-in-service
+      - --target-group-arn
+      - "{{ item }}"
+      - --targets
+      - "Id={{ patch_alb_instance_id }}"
+  loop: "{{ patch_alb_target_group_arns }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false

@@ -1,0 +1,37 @@
+---
+- name: Wait for required services to be running
+  ansible.builtin.service_facts:
+  register: patch_verify_services
+  until: >-
+    patch_required_services
+    | map('regex_replace', '[.]service$', '')
+    | map('regex_replace', '$', '.service')
+    | reject('in', patch_verify_services.ansible_facts.services
+                   | dict2items | selectattr('value.state', 'eq', 'running')
+                   | map(attribute='key') | list)
+    | list | length == 0
+  retries: "{{ patch_health_retries }}"
+  delay: "{{ patch_health_delay }}"
+  when: patch_required_services | length > 0
+
+- name: Wait for the health URL
+  ansible.builtin.uri:
+    url: "{{ patch_health_url }}"
+    status_code: "{{ patch_health_status }}"
+    validate_certs: "{{ patch_health_validate_certs }}"
+    timeout: 10
+  register: patch_verify_http
+  until: patch_verify_http.status in patch_health_status
+  retries: "{{ patch_health_retries }}"
+  delay: "{{ patch_health_delay }}"
+  when: patch_health_url | length > 0
+
+- name: Wait for the health command
+  ansible.builtin.command:
+    cmd: "{{ patch_health_command }}"
+  register: patch_verify_cmd
+  until: patch_verify_cmd.rc == 0
+  retries: "{{ patch_health_retries }}"
+  delay: "{{ patch_health_delay }}"
+  changed_when: false
+  when: patch_health_command | length > 0

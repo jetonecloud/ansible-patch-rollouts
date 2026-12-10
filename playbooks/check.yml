@@ -1,0 +1,43 @@
+---
+# Read-only: what would be patched, and which hosts already need a reboot.
+#
+#   ansible-playbook -i inventories/<env>/hosts.yml playbooks/check.yml
+#
+# Nothing is installed and nothing reboots. The one write is refreshing
+# package metadata (apt update / dnf makecache); add
+# -e patch_refresh_cache=false to skip that too.
+#
+# Writes reports/<run_id>/<host>.json with status "check" and the list of
+# pending packages.
+
+- name: Report pending updates
+  hosts: "{{ patch_target | default('patch_targets') }}"
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars/rollout.yml
+  vars:
+    patch_snapshot_packages: false
+
+  tasks:
+    - name: Check, then report
+      block:
+        - name: Read pending updates and reboot status
+          ansible.builtin.include_role:
+            name: patch_facts
+
+        - name: Mark the host checked
+          ansible.builtin.set_fact:
+            patch_status: check
+
+      rescue:
+        - name: Mark the host failed
+          ansible.builtin.set_fact:
+            patch_status: failed
+            patch_failed_task: "{{ ansible_failed_task.name | default(none) }}"
+            patch_error: "{{ ansible_failed_result.msg | default(none) }}"
+
+      always:
+        - name: Write the per-host report
+          ansible.builtin.include_role:
+            name: patch_report

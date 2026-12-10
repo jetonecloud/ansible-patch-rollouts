@@ -1,0 +1,58 @@
+---
+# Expects patch_facts to have run on this host (patch_pending,
+# patch_packages). Sets patch_changed, patch_rebooted, patch_reboot_pending.
+
+- name: Check the reboot policy is one we know
+  ansible.builtin.assert:
+    that:
+      - patch_reboot_policy in ['if_needed', 'always', 'never']
+      - patch_apt_upgrade in ['safe', 'dist']
+    quiet: true
+
+- name: Start with nothing done
+  ansible.builtin.set_fact:
+    patch_changed: false
+    patch_rebooted: false
+    patch_reboot_pending: false
+    patch_pending_before: "{{ patch_pending }}"
+    patch_packages_before: "{{ patch_packages | default({}) }}"
+
+- name: Run the pre-patch hook
+  ansible.builtin.include_tasks: >-
+    {{ patch_pre_hook if patch_pre_hook.startswith('/')
+       else playbook_dir ~ '/../' ~ patch_pre_hook }}
+  when: patch_pre_hook | length > 0
+
+- name: Patch Debian-family host
+  ansible.builtin.include_tasks: debian.yml
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Patch RedHat-family host
+  ansible.builtin.include_tasks: redhat.yml
+  when: ansible_facts['os_family'] == 'RedHat'
+
+# Re-read state after the change: what is still pending, whether a reboot
+# is needed, and the new package versions for the report.
+- name: Re-read package state after patching
+  ansible.builtin.include_role:
+    name: patch_facts
+  vars:
+    patch_refresh_cache: false
+
+- name: Decide whether to reboot
+  ansible.builtin.set_fact:
+    patch_do_reboot: >-
+      {{ (patch_reboot_policy == 'always' and patch_changed)
+         or (patch_reboot_policy == 'if_needed' and patch_reboot_required) }}
+
+- name: Reboot
+  ansible.builtin.reboot:
+    msg: "{{ patch_reboot_msg }}"
+    reboot_timeout: "{{ patch_reboot_timeout }}"
+    post_reboot_delay: 10
+  when: patch_do_reboot | bool
+
+- name: Record the reboot
+  ansible.builtin.set_fact:
+    patch_rebooted: "{{ patch_do_reboot | bool }}"
+    patch_reboot_pending: "{{ patch_reboot_required and not (patch_do_reboot | bool) }}"

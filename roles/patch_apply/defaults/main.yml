@@ -1,0 +1,33 @@
+---
+# See patch_facts for patch_scope and patch_exclude; the same values are
+# used here.
+patch_scope: all
+patch_exclude: []
+
+# When to reboot:
+#   if_needed - only when the OS says so (dnf needs-restarting -r,
+#               /var/run/reboot-required)
+#   always    - after every run that changed a package
+#   never     - do not reboot; the report marks the host "reboot_pending"
+patch_reboot_policy: if_needed
+patch_reboot_timeout: 900
+patch_reboot_msg: "Rebooting to finish OS patching (ansible-patch-rollouts)"
+
+# apt upgrade mode. "safe" never removes a package; "dist" may, and is
+# sometimes needed for kernel meta-package changes.
+patch_apt_upgrade: safe
+
+# Install the helpers this kit relies on when they are missing:
+# dnf-plugins-core (needs-restarting) and, for security scope on apt,
+# unattended-upgrades.
+patch_install_helpers: true
+
+# Wait this long for another apt/dnf process to release its lock.
+patch_lock_timeout: 300
+
+# Optional task file run before the patch, e.g. to drain a load balancer.
+# The matching post hook is in patch_verify, because it must run only after
+# the host is healthy again.
+# Paths are relative to the repository root unless absolute. See
+# hooks/examples/.
+patch_pre_hook: ""

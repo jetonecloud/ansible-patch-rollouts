@@ -4,10 +4,18 @@ profile: production
 exclude_paths:
   - .github/
   - .cache/
+  - .ansible/
   - .venv/
   - collections/ansible_collections/
   # Inventory plugin configs are not playbooks.
   - inventories/aws-ec2/
+
+skip_list:
+  # The roles share one patch_* namespace on purpose: one inventory var
+  # (patch_scope, patch_exclude, patch_health_url, ...) configures every
+  # role that needs it. Prefixing per role would mean setting the same
+  # value three times.
+  - var-naming[no-role-prefix]
 
 warn_list:
   - experimental

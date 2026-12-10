@@ -1,0 +1,26 @@
+---
+# The same checks as patch_precheck, run after patching (and rebooting).
+patch_required_services: []
+patch_health_url: ""
+patch_health_status: [200]
+patch_health_command: ""
+patch_health_validate_certs: true
+
+# How long to keep trying before declaring the host unhealthy:
+# retries x delay seconds. The default gives a service 5 minutes to come
+# back after a reboot.
+patch_health_retries: 30
+patch_health_delay: 10
+
+# After a host passes, wait this many seconds and check again. Catches
+# services that start, then crash. Runs once per batch, not per host.
+patch_soak_seconds: 0
+
+# Optional task file run after patching (and any reboot) and before the
+# health checks, e.g. to start a worker a pre hook stopped. Relative to the
+# repository root unless absolute.
+patch_restore_hook: ""
+
+# Optional task file run once the host is healthy, e.g. to put it back
+# behind a load balancer. Relative to the repository root unless absolute.
+patch_post_hook: ""

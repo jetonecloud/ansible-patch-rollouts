@@ -52,7 +52,9 @@ check:
 	ansible-playbook -i $(INVENTORY) --limit '$(LIMIT)' playbooks/check.yml
 
 patch:
-	ansible-playbook -i $(INVENTORY) --limit '$(LIMIT)' playbooks/patch.yml
+	$(eval RUN_ID := $(shell date -u +%Y%m%dT%H%M%SZ))
+	ansible-playbook -i $(INVENTORY) --limit '$(LIMIT)' -e patch_run_id=$(RUN_ID) playbooks/patch.yml
+	@echo "Summary: scripts/patch-summary reports/$(RUN_ID)"
 
 clean:
 	rm -rf reports .cache .pytest_cache

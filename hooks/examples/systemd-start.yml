@@ -1,0 +1,11 @@
+---
+# Restore hook for queue workers: start the unit stopped by
+# systemd-drain.yml. Runs after patching (and any reboot) and before the
+# health checks, so a host that did not reboot gets its worker back too.
+#
+# Vars:
+#   patch_drain_unit: app-worker
+- name: Start the worker again
+  ansible.builtin.systemd_service:
+    name: "{{ patch_drain_unit }}"
+    state: started

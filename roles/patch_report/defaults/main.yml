@@ -1,0 +1,13 @@
+---
+# One JSON file per host per run, written on the controller:
+#   <patch_report_dir>/<patch_run_id>/<inventory_hostname>.json
+# Summarise a run with: scripts/patch-summary reports/<run_id>
+patch_report_dir: "{{ playbook_dir }}/../reports"
+
+# Pass a fixed id for a run so every batch writes to the same folder:
+#   -e patch_run_id=$(date -u +%Y%m%dT%H%M%SZ)
+# (make patch does this). Otherwise each host uses the UTC date.
+patch_run_id: "{{ now(utc=true, fmt='%Y%m%d') }}"
+
+# Record the full list of changed packages (name, from, to).
+patch_report_packages: true

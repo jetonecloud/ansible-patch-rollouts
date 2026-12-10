@@ -1,0 +1,69 @@
+---
+# Rolling OS patch.
+#
+#   ansible-playbook -i inventories/<env>/hosts.yml playbooks/patch.yml
+#
+# Hosts are patched in batches (patch_serial). The first batch is one
+# host: the canary. A host that fails a check, the patch, the reboot or the
+# health check after it fails the batch, and with patch_max_fail_percentage
+# at 0 (the default) no further batch starts.
+#
+# patch_serial, patch_max_fail_percentage and patch_target are read before
+# any host is contacted, so set them with -e or in playbooks/vars/rollout.yml,
+# not in inventory group_vars:
+#   -e '{"patch_serial": [1, 2, "50%"], "patch_max_fail_percentage": 10}'
+
+- name: Patch in batches, canary first
+  hosts: "{{ patch_target | default('patch_targets') }}"
+  serial: "{{ patch_serial | default([1, '25%', '100%']) }}"
+  max_fail_percentage: "{{ patch_max_fail_percentage | default(0) }}"
+  order: "{{ patch_order | default('inventory') }}"
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars/rollout.yml
+
+  tasks:
+    - name: Patch, reboot if needed, and verify
+      block:
+        - name: Run pre-checks
+          ansible.builtin.include_role:
+            name: patch_precheck
+
+        - name: Patch this host
+          when: not patch_skip
+          block:
+            - name: Read pending updates and installed packages
+              ansible.builtin.include_role:
+                name: patch_facts
+
+            - name: Apply updates and reboot
+              ansible.builtin.include_role:
+                name: patch_apply
+
+            - name: Verify the host is healthy
+              ansible.builtin.include_role:
+                name: patch_verify
+
+        - name: Mark the host done
+          ansible.builtin.set_fact:
+            patch_status: "{{ 'skipped' if patch_skip else 'ok' }}"
+
+      rescue:
+        - name: Mark the host failed
+          ansible.builtin.set_fact:
+            patch_status: failed
+            patch_failed_task: "{{ ansible_failed_task.name | default(none) }}"
+            patch_error: "{{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default(none)) }}"
+
+      always:
+        - name: Write the per-host report
+          ansible.builtin.include_role:
+            name: patch_report
+
+    # The rescue above swallowed the error so the report could be written.
+    # Raise it again so max_fail_percentage sees it and stops the rollout.
+    - name: Stop if this host failed
+      ansible.builtin.fail:
+        msg: "Patching failed at '{{ patch_failed_task }}': {{ patch_error }}"
+      when: patch_status == 'failed'

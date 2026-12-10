@@ -1,0 +1,19 @@
+---
+# Play-level settings for patch.yml. These are read before any host is
+# contacted, which is why they live here and not in inventory group_vars.
+# -e on the command line still wins.
+
+# Batch sizes. The first batch is the canary. A number is a host count; a
+# percentage is of the hosts matched. The last entry repeats until every
+# host is done.
+patch_serial: [1, "25%", "100%"]
+
+# Percentage of a batch allowed to fail before the rollout stops. 0 means
+# the first failure stops it.
+patch_max_fail_percentage: 0
+
+# Inventory group (or pattern) to patch. Narrow it further with --limit.
+patch_target: patch_targets
+
+# inventory | sorted | reverse_inventory | reverse_sorted | shuffle
+patch_order: inventory

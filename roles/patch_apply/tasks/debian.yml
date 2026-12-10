@@ -1,0 +1,66 @@
+---
+# apt has no per-run exclude, so excluded packages are put on hold for the
+# run and released afterwards. Packages that were already held stay held.
+- name: List packages already on hold
+  ansible.builtin.command:
+    argv: [apt-mark, showhold]
+  register: patch_apply_held
+  changed_when: false
+
+- name: Install unattended-upgrades for security-only patching
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+    lock_timeout: "{{ patch_lock_timeout }}"
+  when:
+    - patch_scope == 'security'
+    - patch_install_helpers | bool
+
+- name: Patch with apt
+  vars:
+    patch_apply_to_hold: >-
+      {{ patch_exclude | select('in', patch_packages_before.keys() | list)
+         | reject('in', patch_apply_held.stdout_lines) | list }}
+  block:
+    - name: Hold excluded packages for this run
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop: "{{ patch_apply_to_hold }}"
+
+    - name: Upgrade all packages
+      ansible.builtin.apt:
+        upgrade: "{{ patch_apt_upgrade }}"
+        lock_timeout: "{{ patch_lock_timeout }}"
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      register: patch_apply_apt
+      when:
+        - patch_scope == 'all'
+        - patch_pending | length > 0
+
+    # unattended-upgrade installs only from the origins allowed in
+    # /etc/apt/apt.conf.d/50unattended-upgrades, which by default is the
+    # security pocket. It respects dpkg holds.
+    # https://wiki.debian.org/UnattendedUpgrades
+    - name: Upgrade security packages
+      ansible.builtin.command:
+        argv: [unattended-upgrade, -v]
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      register: patch_apply_uu
+      changed_when: "patch_apply_uu.stdout is search('(?m)^Packages that will be upgraded: *[a-z0-9]')"
+      when:
+        - patch_scope == 'security'
+        - patch_pending | length > 0
+
+    - name: Record whether anything changed
+      ansible.builtin.set_fact:
+        patch_changed: "{{ (patch_apply_apt is changed) or (patch_apply_uu is changed) }}"
+
+  always:
+    - name: Release the holds added for this run
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: install
+      loop: "{{ patch_apply_to_hold }}"

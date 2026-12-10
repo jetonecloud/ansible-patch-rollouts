@@ -1,0 +1,93 @@
+---
+- name: Refresh dnf metadata
+  ansible.builtin.command:
+    argv: [dnf, -q, makecache]
+  register: patch_facts_makecache
+  changed_when: false
+  when: patch_refresh_cache | bool
+
+# "dnf check-update" exits 100 when updates exist and 0 when none do; any
+# other code is an error. Output lines are "<name>.<arch>  <version>  <repo>".
+# https://dnf.readthedocs.io/en/latest/command_ref.html#check-update-command
+- name: List pending updates
+  ansible.builtin.command:
+    argv: >-
+      {{ ['dnf', '-q', '--cacheonly', 'check-update']
+         + (['--security'] if patch_scope == 'security' else [])
+         + (patch_exclude | map('regex_replace', '^', '--exclude=') | list) }}
+  environment:
+    LC_ALL: C
+  register: patch_facts_dnf_check
+  changed_when: false
+  failed_when: patch_facts_dnf_check.rc not in [0, 100]
+
+# Skip the "Obsoleting Packages" section and continuation lines, keep
+# "<name>.<arch>" from the rest and drop the arch. The patterns avoid
+# backslashes, which Jinja unescapes differently across ansible-core
+# versions.
+- name: Set pending updates
+  ansible.builtin.set_fact:
+    patch_pending: >-
+      {{ (patch_facts_dnf_check.stdout.split('Obsoleting Packages')[0]).splitlines()
+         | select('match', '^[^ ]+[.][^ ]+ +[^ ]+ +[^ ]+')
+         | map('split')
+         | map('first')
+         | map('regex_replace', '[.][^.]+$', '')
+         | unique
+         | list }}
+
+# needs-restarting ships in dnf-plugins-core (dnf-utils on older EL).
+- name: Check whether needs-restarting is available
+  ansible.builtin.command:
+    argv: [dnf, needs-restarting, --help]
+  register: patch_facts_nr_help
+  changed_when: false
+  failed_when: false
+
+# "needs-restarting -r" exits 1 when a reboot is needed, 0 when not.
+- name: Ask dnf whether a reboot is needed
+  ansible.builtin.command:
+    argv: [dnf, needs-restarting, -r]
+  register: patch_facts_nr
+  changed_when: false
+  failed_when: patch_facts_nr.rc not in [0, 1]
+  when: patch_facts_nr_help.rc == 0
+
+# Without the plugin, fall back to comparing the running kernel with the
+# newest installed one. That misses glibc and systemd updates, which is why
+# patch_apply installs the plugin by default.
+- name: List installed kernels (fallback)
+  ansible.builtin.command:
+    argv: [rpm, -q, --last, kernel, kernel-core]
+  register: patch_facts_kernels
+  changed_when: false
+  failed_when: false
+  when: patch_facts_nr_help.rc != 0
+
+- name: Set reboot status from needs-restarting
+  ansible.builtin.set_fact:
+    patch_reboot_required: "{{ patch_facts_nr.rc == 1 }}"
+  when: patch_facts_nr_help.rc == 0
+
+# "rpm -q --last" lists the newest kernel first. A reboot is needed when
+# that is not the kernel we are running.
+- name: Set reboot status from the kernel list (fallback)
+  ansible.builtin.set_fact:
+    patch_reboot_required: >-
+      {{ (patch_facts_kernels.stdout_lines | length > 0)
+         and (ansible_facts['kernel'] not in (patch_facts_kernels.stdout_lines | first)) }}
+  when: patch_facts_nr_help.rc != 0
+
+- name: Snapshot installed packages
+  ansible.builtin.command:
+    argv: [rpm, -qa, --qf, "%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}\n"]
+  register: patch_facts_rpm
+  changed_when: false
+  when: patch_snapshot_packages | bool
+
+# Several versions of one name (kernels) collapse to the last listed one.
+- name: Set package snapshot
+  ansible.builtin.set_fact:
+    patch_packages: >-
+      {{ dict(patch_facts_rpm.stdout_lines | select('match', '^[^ ]+ [^ ]+$') | map('split', ' ') | list) }}
+  when: patch_snapshot_packages | bool

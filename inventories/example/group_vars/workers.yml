@@ -1,0 +1,8 @@
+---
+# Workers: stop taking jobs, let the current ones finish, patch.
+patch_required_services:
+  - app-worker
+patch_pre_hook: hooks/examples/systemd-drain.yml
+patch_restore_hook: hooks/examples/systemd-start.yml
+patch_drain_unit: app-worker
+patch_drain_timeout: 600

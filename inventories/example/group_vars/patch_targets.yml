@@ -1,0 +1,13 @@
+---
+# Defaults for every host this kit patches. Per-tier overrides go in
+# group_vars/<tier>.yml.
+ansible_user: ops
+
+patch_scope: all
+patch_reboot_policy: if_needed
+patch_min_free_mb: 1024
+
+# Never let a routine rollout move these. Upgrade them on purpose.
+patch_exclude:
+  - docker-ce
+  - containerd.io

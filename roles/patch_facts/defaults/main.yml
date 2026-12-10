@@ -1,0 +1,22 @@
+---
+# What counts as a pending update.
+#   all      - every available update
+#   security - security advisories only (dnf --security; on apt, packages
+#              from the distribution's security pocket)
+patch_scope: all
+
+# Packages to leave alone. dnf accepts globs ("kernel*"); apt needs exact
+# package names, because they are held with dpkg for the duration of the run.
+patch_exclude: []
+
+# Refresh package metadata before counting. This is the only thing
+# check.yml writes on a host. Set to false for a strictly read-only check
+# against whatever metadata the host already has.
+patch_refresh_cache: true
+
+# apt metadata younger than this is reused instead of refreshed.
+patch_apt_cache_valid_time: 3600
+
+# Take a name/version snapshot of every installed package. Needed for the
+# before/after diff in the report; check.yml turns it off.
+patch_snapshot_packages: true

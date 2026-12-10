@@ -1,0 +1,19 @@
+---
+# Pre-patch hook for queue workers: stop the unit and give in-flight jobs
+# time to finish. Assumes the unit handles SIGTERM by finishing its current
+# job and exiting (Sidekiq, Celery with --without-heartbeat, most job
+# runners). TimeoutStopSec on the unit should be at least
+# patch_drain_timeout.
+#
+# Pair it with systemd-start.yml as patch_restore_hook, which starts the
+# unit again after patching whether or not the host rebooted. patch_verify
+# then checks it is running.
+#
+# Vars:
+#   patch_drain_unit:    app-worker
+#   patch_drain_timeout: 600
+- name: Stop the worker and wait for it to exit
+  ansible.builtin.systemd_service:
+    name: "{{ patch_drain_unit }}"
+    state: stopped
+  timeout: "{{ patch_drain_timeout | default(600) | int + 30 }}"

@@ -1,0 +1,23 @@
+---
+# A host with this file is skipped and reported as "skipped". Lets an
+# on-call engineer opt one box out without editing inventory:
+#   sudo install -D /dev/null /etc/patch-rollouts/skip
+patch_skip_marker: /etc/patch-rollouts/skip
+
+# Refuse to patch when / or /var has less free space than this.
+patch_min_free_mb: 1024
+
+# systemd units that must be active before patching and again after.
+patch_required_services: []
+
+# Health check run on the host itself. Leave both empty to skip.
+#   patch_health_url:     http://127.0.0.1:8080/healthz
+#   patch_health_command: /usr/local/bin/app-healthcheck
+patch_health_url: ""
+patch_health_status: [200]
+patch_health_command: ""
+patch_health_validate_certs: true
+
+# Do not start on a host that is already unhealthy. Patching it would only
+# make it harder to tell what broke.
+patch_require_healthy_before: true
