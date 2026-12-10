@@ -39,7 +39,8 @@
         'os': ansible_facts['distribution'] ~ ' ' ~ ansible_facts['distribution_version'],
         'scope': patch_scope | default('all'),
         'reboot_policy': patch_reboot_policy | default(none),
-        'pending_before': (patch_pending_before | default(patch_pending | default([]))) | length,
+        'pending_before': none if (patch_status | default('')) == 'skipped'
+                          else (patch_pending_before | default(patch_pending | default([]))) | length,
         'pending_after': (patch_pending | default([]) | length) if patch_pending_before is defined else none,
         'pending_packages': patch_pending | default([]) if (patch_status | default('')) == 'check' else none,
         'changed_count': patch_report_changes | length,

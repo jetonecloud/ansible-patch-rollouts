@@ -1,0 +1,63 @@
+---
+# Runs patch.yml in a child process with a health check that always
+# fails, and checks that only the canary was touched.
+- name: Run a rollout whose canary fails
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    run_dir: "{{ patch_report_dir }}/halt"
+    # The canary is patched, then fails its health check afterwards.
+    halt_vars:
+      patch_run_id: halt
+      patch_report_dir: "{{ patch_report_dir }}"
+      patch_serial: [1, 3]
+      patch_reboot_policy: never
+      patch_min_free_mb: 100
+      patch_require_healthy_before: false
+      patch_health_command: "false"
+      patch_health_retries: 1
+      patch_health_delay: 1
+  tasks:
+    - name: Run patch.yml with a failing health check
+      ansible.builtin.command:
+        argv:
+          - ansible-playbook
+          - -i
+          - "{{ test_work_dir }}/hosts.yml"
+          - "{{ playbook_dir }}/../../playbooks/patch.yml"
+          - --limit
+          - "!ubuntuskip"
+          - -e
+          - "{{ halt_vars | to_json }}"
+        chdir: "{{ playbook_dir }}/../.."
+      register: halt_run
+      changed_when: false
+      failed_when: halt_run.rc == 0
+
+    - name: Show the end of the child run
+      ansible.builtin.debug:
+        msg: "{{ halt_run.stdout_lines[-12:] }}"
+
+    - name: Find the reports written
+      ansible.builtin.find:
+        paths: "{{ run_dir }}"
+        patterns: "*.json"
+      register: halt_reports
+
+    - name: Only the canary ran, and it is reported failed
+      vars:
+        canary: "{{ lookup('file', run_dir ~ '/ubuntu2404.json') | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - halt_reports.matched == 1
+          - canary.status == 'failed'
+          - canary.failed_task == 'Wait for the health command'
+        fail_msg: "{{ halt_reports.files | map(attribute='path') | list }} / {{ canary }}"
+
+    - name: The summary script exits 1
+      ansible.builtin.command:
+        argv: ["{{ playbook_dir }}/../../scripts/patch-summary", "{{ run_dir }}"]
+      register: halt_summary
+      changed_when: false
+      failed_when: halt_summary.rc != 1

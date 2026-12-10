@@ -1,0 +1,98 @@
+---
+# Driven by run.sh, which builds the inventory and starts the containers.
+
+- name: Install Python so modules can run
+  hosts: patch_targets
+  gather_facts: false
+  tasks:
+    - name: Install python3 if missing
+      ansible.builtin.raw: >-
+        command -v python3 >/dev/null ||
+        { if command -v apt-get >/dev/null; then
+            apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3;
+          else dnf install -y -q python3; fi; }
+      changed_when: false
+
+# --- Scenario 0: read-only check ------------------------------------------
+
+- name: Scenario 0, read-only check
+  ansible.builtin.import_playbook: ../../playbooks/check.yml
+  vars:
+    patch_run_id: check
+
+- name: Scenario 0, check the reports
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    run_dir: "{{ patch_report_dir }}/check"
+  tasks:
+    - name: Every host reported, nothing changed, pending packages listed
+      vars:
+        report: "{{ lookup('file', run_dir ~ '/' ~ item ~ '.json') | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - report.status == 'check'
+          - report.changed_count == 0
+          - report.pending_packages | length == report.pending_before
+          - report.pending_packages | select('match', '^[a-z0-9][a-z0-9.+_-]*$') | list | length == report.pending_before
+        fail_msg: "{{ item }}: {{ report }}"
+      loop: [ubuntu2404, debian12, rocky9, al2023, ubuntuskip]
+
+# --- Scenario 1: a normal rollout -------------------------------------------
+
+- name: Scenario 1, a normal rollout
+  ansible.builtin.import_playbook: ../../playbooks/patch.yml
+  vars:
+    patch_run_id: rollout
+    patch_serial: [1, 4]
+    patch_reboot_policy: never
+    patch_min_free_mb: 100
+    patch_health_command: "true"
+    patch_soak_seconds: 1
+
+- name: Scenario 1, check the reports
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    run_dir: "{{ patch_report_dir }}/rollout"
+    patched: [ubuntu2404, debian12, rocky9, al2023]
+  tasks:
+    - name: Read the reports
+      ansible.builtin.set_fact:
+        reports: "{{ reports | default({}) | combine({item: lookup('file', run_dir ~ '/' ~ item ~ '.json') | from_json}) }}"
+      loop: "{{ patched + ['ubuntuskip'] }}"
+
+    - name: Patched hosts finished ok with nothing left pending
+      ansible.builtin.assert:
+        that:
+          - reports[item].status == 'ok'
+          - reports[item].pending_after == 0
+          - reports[item].rebooted == false
+          - reports[item].reboot_pending == reports[item].reboot_required
+          # Something pending before means something changed.
+          - reports[item].pending_before == 0 or reports[item].changed_count > 0
+          - reports[item].changed_count == (reports[item].changed_packages | length)
+          - reports[item].changed_packages | rejectattr('to', 'none') | map(attribute='to') | select('match', '^[0-9]') | list | length
+            == (reports[item].changed_packages | rejectattr('to', 'none') | list | length)
+        fail_msg: "{{ item }}: {{ reports[item] }}"
+      loop: "{{ patched }}"
+
+    - name: The opted-out host was skipped and left alone
+      ansible.builtin.assert:
+        that:
+          - reports.ubuntuskip.status == 'skipped'
+          - reports.ubuntuskip.changed_count == 0
+          - reports.ubuntuskip.pending_before is none
+          - "'skip marker' in reports.ubuntuskip.skip_reason"
+
+    - name: The summary script agrees
+      ansible.builtin.command:
+        argv: ["{{ playbook_dir }}/../../scripts/patch-summary", "{{ run_dir }}"]
+      changed_when: false
+
+# --- Scenario 2: the canary fails its health check --------------------------
+
+- name: Scenario 2, an unhealthy canary stops the rollout
+  ansible.builtin.import_playbook: halt.yml
