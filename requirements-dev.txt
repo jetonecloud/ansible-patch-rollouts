@@ -1,0 +1,6 @@
+# Controller and lint tooling. Pinned with upper bounds so a new major
+# release does not change behaviour under you.
+ansible-core>=2.16,<2.20
+ansible-lint>=24.7,<26
+yamllint>=1.35,<2
+pytest>=8,<9

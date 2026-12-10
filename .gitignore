@@ -1,0 +1,32 @@
+# Run reports (may contain hostnames and package lists)
+reports/
+
+# Ansible
+*.retry
+.cache/
+collections/ansible_collections/
+fact_cache/
+
+# Local inventories and vars - keep real host names out of git
+inventories/local/
+*.local.yml
+
+# Python (ansible / ansible-lint / pytest venvs)
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.log
+
+# Secrets - never commit these
+*.pem
+.env
+.env.*
+vault-password*
+.vault_pass*

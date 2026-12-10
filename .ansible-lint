@@ -1,0 +1,16 @@
+---
+profile: production
+
+exclude_paths:
+  - .github/
+  - .cache/
+  - .venv/
+  - collections/ansible_collections/
+  # Inventory plugin configs are not playbooks.
+  - inventories/aws-ec2/
+
+warn_list:
+  - experimental
+  - yaml[line-length]
+
+use_default_rules: true
